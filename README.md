@@ -105,6 +105,10 @@ uWrap v0.1 is a packaging format with a validator. It is not a runtime governanc
 
 v0.1.0, the first public release. It defines the package layout and deterministic validation. Signature-based trust and issuer models are not part of v0.1.
 
+## Related
+
+- [AI, the Future, and Digital Legacy](https://ai-digital-legacy.pages.dev/) is a position paper on human approval for AI acting after a person's death. Its [companion page](https://ai-digital-legacy.pages.dev/sar/) shows how a signing gate works.
+
 ## License
 
 [Apache-2.0](LICENSE)
