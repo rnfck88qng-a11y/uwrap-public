@@ -1,14 +1,14 @@
 # uWrap
 
-A folder-based format for packaging AI work with explicit structure, evidence, and deterministic validation.
+[![Validate uWrap](https://github.com/rnfck88qng-a11y/uwrap-public/actions/workflows/validate.yml/badge.svg)](https://github.com/rnfck88qng-a11y/uwrap-public/actions/workflows/validate.yml)
 
-## What is uWrap?
+uWrap is a folder format for packaging a piece of AI work together with its evidence, so that anyone can check the package with a deterministic validator, locally or in CI.
 
-uWrap is a directory structure for packaging AI work outputs together with metadata, result data, supporting evidence, and integrity hashes.
+## Why
 
-A valid uWrap makes it easier to inspect, validate, and replay a work unit from its packaged artifacts.
+An AI result on its own is hard to check later. You often cannot tell what claim it answered, what evidence supported it, or whether any file changed since it was produced. A uWrap keeps the result, the evidence, a short history and a SHA-256 hash for every file in one folder. The reference validator can then confirm that the folder is complete, that the manifest matches the schema, and that no file has been changed or added since the hashes were written. It needs no network access or external services.
 
-A minimal uWrap contains:
+## What a wrap looks like
 
 ```
 WRAP_001/
@@ -17,129 +17,94 @@ WRAP_001/
   evidence/             Supporting artifacts
   history.log           Append-only state log
   hashes.txt            SHA-256 per file
-  TREE_HASH.txt         Root integrity hash
+  TREE_HASH.txt         Root integrity hash, sha256(hashes.txt)
 ```
 
-## What validation proves
+[SPEC.md](SPEC.md) defines each file, the manifest fields and the lifecycle states.
 
-The reference validator checks that a wrap is:
+## Quick start
 
-- **structurally complete**
-- **schema-valid**
-- **internally hash-consistent**
-- **equipped with a parseable result containing a status field**
-
-Passing validation means the wrap is structurally and integrity-valid.
-
-Passing validation does **not** by itself prove that the underlying claim is true, that the evidence is sufficient, or that it is a signed uWrap from a specific issuer.
-
-## Validate a wrap
+You need Node.js 20.11 or newer (CI uses Node 22). The validator has no dependencies beyond Node's built-in modules, so there is nothing to install.
 
 ```bash
-./bin/uwrap validate path/to/WRAP_001
+git clone https://github.com/rnfck88qng-a11y/uwrap-public.git
+cd uwrap-public
+./bin/uwrap validate examples/WRAP_001
 ```
 
-14 checks across 4 layers:
+The last line of the output should read `RESULT: ALL 14 CHECKS PASSED`.
+
+Other commands:
+
+```bash
+./bin/uwrap validate-json examples/WRAP_001   # same checks, JSON output
+./bin/uwrap replay examples/WRAP_001          # re-derive the result from the evidence
+node ci/validate_wrap.mjs examples/WRAP_001   # call the validator directly
+```
+
+## The example wrap
+
+`examples/WRAP_001/` is a real wrap derived from an internal proof cycle. It records a regression-style comparison: a baseline version (v0.9.0) and a patched version (v0.9.1) were scored on `validation_pass_rate`, the patched version reached 0.95 against a threshold of 0.95, and `RESULT.json` records the status `PASS`. The baseline and patched results sit in `evidence/`.
+
+`replay` reads only the files in the wrap. It checks the hash chain, recomputes the comparison from the evidence and confirms that it matches `RESULT.json`.
+
+To see a failure, copy the example somewhere else, change one byte in an evidence file, and validate the copy. The `hash_file` check for that file fails and the validator exits with code 1. Edit a copy only: any change inside `examples/WRAP_001/` breaks its hashes and its signature.
+
+## What the validator checks
+
+The validator runs 14 checks in four layers:
 
 | Layer | Checks | What it verifies |
 |-------|--------|-----------------|
 | Structural | 7 | Required files present, evidence non-empty |
-| Schema | 2 | manifest.json is valid and conforms to schema |
-| Integrity | 3 | File hashes match, TREE_HASH.txt matches, coverage complete |
-| Semantic | 2 | RESULT.json parses and includes status |
+| Schema | 2 | manifest.json is valid JSON and conforms to the schema |
+| Integrity | 3 | File hashes match, TREE_HASH.txt matches, every file is listed in hashes.txt |
+| Semantic | 2 | RESULT.json parses and includes a status |
 
-Exit code `0` = valid. Exit code `1` = invalid. Use `--json` for machine-readable output.
+Exit codes: `0` means valid, `1` means at least one check failed, `2` means a usage error such as a missing or wrong path. Add `--json` for machine-readable output.
 
-The reference validator has zero external runtime dependencies and uses Node.js built-ins only.
+A package is a valid uWrap only if it passes this validator. Passing shows that the wrap is complete and internally consistent. It does not show that the claim is true, that the evidence is sufficient, or that a particular issuer produced the wrap. If SPEC.md and the validator disagree, the validator is authoritative.
 
-## Example
+## How CI validates
 
-`examples/WRAP_001/` is a real wrap derived from an internal proof cycle. It demonstrates a regression-style comparison between baseline and patched outcomes.
+The workflow in [.github/workflows/validate.yml](.github/workflows/validate.yml) runs on every push and pull request. It checks out the repository, sets up Node 22, validates `examples/WRAP_001` and runs the replay. A failed check makes the validator exit with code 1, which fails the job.
 
-```bash
-./bin/uwrap validate examples/WRAP_001
-./bin/uwrap replay
-```
-
-## Specification
-
-See [SPEC.md](SPEC.md) for the full v0.1 specification.
-
-## Schemas
-
-- `schemas/WRAP_MANIFEST.schema.json`
-- `schemas/CHALLENGE_EVENT.schema.json`
-- `schemas/BELIEF_UPDATE_EVENT.schema.json`
-
-## CI Integration
-
-Validate uWraps in CI. Fail the build if validation fails.
+To validate your own wraps in CI, add a step like this after checkout:
 
 ```yaml
 - name: Validate uWrap
   run: node ci/validate_wrap.mjs path/to/wrap
 ```
 
-See `.github/workflows/validate.yml` for a working example.
+## Schemas
 
-## Reproducibility
+- [`schemas/WRAP_MANIFEST.schema.json`](schemas/WRAP_MANIFEST.schema.json)
+- [`schemas/CHALLENGE_EVENT.schema.json`](schemas/CHALLENGE_EVENT.schema.json)
+- [`schemas/BELIEF_UPDATE_EVENT.schema.json`](schemas/BELIEF_UPDATE_EVENT.schema.json)
 
-A valid uWrap can be:
+## Signing (optional, experimental)
 
-- Validated locally
-- Transported
-- Revalidated without external services
+Signing is not required for v0.1 compliance. A package counts as a signed uWrap only if its `TREE_HASH.txt` has a verifiable [Sigstore](https://www.sigstore.dev/) bundle, stored as `SIGNATURE.sigstore.json`. The example wrap is signed this way.
 
-Reproducibility depends on the completeness and quality of evidence.
+1. Validate: `node ci/validate_wrap.mjs WRAP_001`
+2. Sign: `cosign sign-blob WRAP_001/TREE_HASH.txt --bundle WRAP_001/SIGNATURE.sigstore.json`
+3. Verify the signature: `cosign verify-blob WRAP_001/TREE_HASH.txt --bundle WRAP_001/SIGNATURE.sigstore.json --certificate-identity=... --certificate-oidc-issuer=...`
+4. Revalidate: `node ci/validate_wrap.mjs WRAP_001`
 
-uWrap guarantees structural and integrity reproducibility, not semantic correctness.
+`./bin/uwrap sign` and `./bin/uwrap verify` wrap the same cosign commands. See [docs/signing-spike.md](docs/signing-spike.md) for details.
 
-## Compliance
+## Other tools
 
-A package is a valid uWrap only if it passes the official validator.
+uWrap only packages and validates work units. Distribution, trust and policy are left to existing tools: OCI registries for distribution, Sigstore for signing (experimental, see above) and OPA for policy, with example policies in [opa/](opa/). [docs/ecosystem.md](docs/ecosystem.md) and [docs/oci-spike.md](docs/oci-spike.md) cover the details.
 
-## Signing
+## Scope
 
-A package is a signed uWrap only if its `TREE_HASH.txt` has a verifiable Sigstore bundle.
-
-> [!IMPORTANT]
-> Signing is not required for v0.1 compliance.
-
-`TREE_HASH.txt` can be optionally signed using [Sigstore](https://sigstore.dev) Cosign. The signature bundle is stored as `SIGNATURE.sigstore.json`. This is currently experimental.
-
-### Example signed workflow
-
-1. **Validate**: `node ci/validate_wrap.mjs WRAP_001`
-2. **Sign**: `cosign sign-blob WRAP_001/TREE_HASH.txt --bundle WRAP_001/SIGNATURE.sigstore.json`
-3. **Verify signature**: `cosign verify-blob WRAP_001/TREE_HASH.txt --bundle WRAP_001/SIGNATURE.sigstore.json --certificate-identity=...`
-4. **Revalidate**: `node ci/validate_wrap.mjs WRAP_001`
-
-See [docs/signing-spike.md](docs/signing-spike.md) for details.
-
-## Ecosystem
-
-uWrap is designed to work with existing tooling:
-
-- **OCI** — distribution of wrap artifacts via registries
-- **Sigstore** — signing and verification (planned)
-- **OPA** — policy enforcement (external)
-
-uWrap focuses on packaging and validation of work units. Trust, distribution, and policy are handled by existing tools.
-
-## What uWrap is NOT
-
-- Not a runtime governance system
-- Not a signature-based trust system in v0.1
-- Not a transport protocol
-- Not a guarantee that a claim is true
-- Not an issuer trust model
+uWrap v0.1 is a packaging format with a validator. It is not a runtime governance system, a transport protocol, a signature-based trust system or an issuer trust model, and a valid wrap is no guarantee that its claim is true.
 
 ## Status
 
-v0.1.0 — first public release.
-
-This release defines packaging and deterministic validation for the public contract. Signature-based trust and issuer models are not part of v0.1.
+v0.1.0, the first public release. It defines the package layout and deterministic validation. Signature-based trust and issuer models are not part of v0.1.
 
 ## License
 
-Apache-2.0
+[Apache-2.0](LICENSE)
